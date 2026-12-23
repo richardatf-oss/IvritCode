@@ -313,10 +313,7 @@ renderGateList([]);
 
 // ---------- GPT Chavruta wiring ----------
 
-// Central brain on LuminaNexus.org.
-// Change to "/.netlify/functions/ivritcode-gpt" if you move it local.
-const GPT_ENDPOINT =
-  "https://lumianexus.org/.netlify/functions/ivritcode-gpt";
+const GPT_ENDPOINT = "/.netlify/functions/ivritcode-gpt";
 
 async function askChavruta() {
   if (!gptInput || !gptOutput) return;
