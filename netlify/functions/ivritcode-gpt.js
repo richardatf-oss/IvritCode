@@ -1,7 +1,8 @@
 // netlify/functions/ivritcode-gpt.js
 //
 // Proxy endpoint for IvritCodeGPT.
-// Expects JSON body:
+// The editor sends { prompt } and receives { code, explanation }.
+// Run analysis expects JSON body:
 // {
 //   initialState: number[],
 //   finalState: number[],
@@ -16,10 +17,7 @@
 //
 // IMPORTANT: Set OPENAI_API_KEY in Netlify environment variables.
 
-const fetch = (...args) =>
-  import("node-fetch").then(({ default: f }) => f(...args));
-
-exports.handler = async (event, context) => {
+export async function handler(event) {
   try {
     if (event.httpMethod !== "POST") {
       return {
@@ -46,6 +44,8 @@ exports.handler = async (event, context) => {
       };
     }
 
+    const editor = typeof body?.prompt === "string";
+    if (editor && !body.prompt.trim()) return { statusCode: 400, body: "Empty prompt" };
     const {
       initialState,
       finalState,
@@ -63,7 +63,7 @@ exports.handler = async (event, context) => {
     const safeProgram = typeof program === "string" ? program : "";
     const safeQuestion = typeof question === "string" ? question : "";
 
-    const systemPrompt = `
+    const systemPrompt = editor ? `You are the IvritCode demo assistant. Return only a JSON object with string fields code and explanation. For a program, code must contain only the 22 Hebrew letters אבגדהוזחטיכלמנסעפצקרשת without spaces or final forms. For questions without a program, use an empty code string. Explain the result in the user's language. The demo starts with 23 zero registers. At zero-based step i with zero-based letter index k, update slot i % 23 to ((old + k + 1) * (k + 3)) % 137. Distinguish symbolic interpretations from computation.` : `
 You are IvritCodeGPT, an explanatory assistant for the IvritCode engine.
 
 IvritCode is a deterministic, purely numeric symbolic system:
@@ -124,23 +124,19 @@ Please:
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        model: process.env.OPENAI_IVRITCODE_MODEL?.trim() || "gpt-6-luna",
+        ...(editor ? { response_format: { type: "json_object" } } : {}),
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt }
+          { role: "user", content: editor ? body.prompt.trim() : userPrompt }
         ],
-        temperature: 0.5,
-        max_tokens: 700
+        reasoning_effort: "none",
+        max_completion_tokens: 700
       })
     });
 
     if (!response.ok) {
-      const txt = await response.text();
-      console.error("OpenAI error:", response.status, txt);
-      return {
-        statusCode: 500,
-        body: "OpenAI error: " + txt
-      };
+      return { statusCode: 502, body: "Assistant unavailable. Please retry." };
     }
 
     const data = await response.json();
@@ -150,10 +146,20 @@ Please:
       data.choices[0].message &&
       data.choices[0].message.content;
 
+    const invalid = { statusCode: 502, body: "Incomplete assistant response. Please retry." };
+    if (typeof answer !== "string" || !answer.trim() || data.choices[0].finish_reason === "length") return invalid;
+    let result = { answer };
+    if (editor) {
+      let parsed;
+      try { parsed = JSON.parse(answer); } catch { return invalid; }
+      if (typeof parsed?.code !== "string" || /[^אבגדהוזחטיכלמנסעפצקרשת]/u.test(parsed.code) ||
+          typeof parsed.explanation !== "string" || !parsed.explanation.trim()) return invalid;
+      result = { code: parsed.code, explanation: parsed.explanation };
+    }
     return {
       statusCode: 200,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ answer: answer || "" })
+      body: JSON.stringify(result)
     };
   } catch (err) {
     console.error("ivritcode-gpt handler error:", err);
@@ -162,4 +168,4 @@ Please:
       body: "Server error"
     };
   }
-};
+}
